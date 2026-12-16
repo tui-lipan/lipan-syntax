@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="183" viewBox="0 0 640 183" role="img" aria-labelledby="title description" font-family="DejaVu Sans, sans-serif">
+  <title id="title">One full pass over 2,861 lines of Rust</title>
+  <desc id="description">A pass took 0.55 ms for token roles, 13.29 ms for parsing and queries, and 47.01 ms for scopes and styles.</desc>
+  <rect x="0" y="0" width="640" height="183" rx="12" fill="#f1f5fa"/>
+  <text x="22" y="31" fill="#15243b" font-size="18" font-weight="700" text-anchor="start">One full pass over 2,861 lines of Rust</text>
+  <text x="22" y="54" fill="#40526c" font-size="15" font-weight="400" text-anchor="start">Milliseconds per pass, lower is faster</text>
+  <text x="22" y="82" fill="#15243b" font-size="16" font-weight="500" text-anchor="start">lipan-syntax</text>
+  <rect x="236" y="69" width="3.39" height="15" rx="1" fill="#087966"/>
+  <text x="617" y="82" fill="#15243b" font-size="16" font-weight="700" text-anchor="end">0.55</text>
+  <text x="22" y="117" fill="#15243b" font-size="16" font-weight="500" text-anchor="start">tree-sitter-highlight</text>
+  <rect x="236" y="104" width="81.98" height="15" rx="1" fill="#577298"/>
+  <text x="617" y="117" fill="#15243b" font-size="16" font-weight="700" text-anchor="end">13.29</text>
+  <text x="22" y="152" fill="#15243b" font-size="16" font-weight="500" text-anchor="start">Syntect</text>
+  <rect x="236" y="139" width="290" height="15" rx="1" fill="#577298"/>
+  <text x="617" y="152" fill="#15243b" font-size="16" font-weight="700" text-anchor="end">47.01</text>
+  <rect x="235" y="62" width="1" height="97" rx="0" fill="#94a3b8"/>
+</svg>

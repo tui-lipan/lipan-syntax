@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="170" viewBox="0 0 640 170" role="img" aria-labelledby="title description" font-family="DejaVu Sans, sans-serif">
+  <title id="title">Token roles in a Rust signature</title>
+  <desc id="description">The highlighter identifies fn as a keyword, greet as a function, name as a parameter and str as a type. The application chooses the colors.</desc>
+  <rect x="0" y="0" width="640" height="170" rx="14" fill="#101c30"/>
+  <text x="24" y="33" fill="#bfcee4" font-size="16" font-weight="700" text-anchor="start">src/main.rs</text>
+  <text x="616" y="33" fill="#bfcee4" font-size="16" font-weight="400" text-anchor="end">Rust</text>
+  <rect x="24" y="49" width="592" height="1" rx="0" fill="#394962"/>
+  <text x="28" y="94" fill="#d5b6ff" font-size="25" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, monospace">fn</text>
+  <text x="73.15" y="94" fill="#72efd2" font-size="25" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, monospace">greet</text>
+  <text x="148.4" y="94" fill="#f5f8ff" font-size="25" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, monospace">(</text>
+  <text x="163.45000000000002" y="94" fill="#ffb4a1" font-size="25" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, monospace">name</text>
+  <text x="223.65" y="94" fill="#f5f8ff" font-size="25" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, monospace">: &amp;</text>
+  <text x="268.8" y="94" fill="#94c8ff" font-size="25" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, monospace">str</text>
+  <text x="313.95" y="94" fill="#f5f8ff" font-size="25" font-weight="400" text-anchor="start" font-family="DejaVu Sans Mono, monospace">) {}</text>
+  <rect x="28" y="102" width="30.1" height="2" rx="1" fill="#d5b6ff"/>
+  <rect x="26" y="132" width="9" height="9" rx="2" fill="#d5b6ff"/>
+  <text x="43" y="143" fill="#d5b6ff" font-size="16" font-weight="700" text-anchor="start">Keyword</text>
+  <rect x="73.15" y="102" width="75.25" height="2" rx="1" fill="#72efd2"/>
+  <rect x="181" y="132" width="9" height="9" rx="2" fill="#72efd2"/>
+  <text x="198" y="143" fill="#72efd2" font-size="16" font-weight="700" text-anchor="start">Function</text>
+  <rect x="163.45000000000002" y="102" width="60.2" height="2" rx="1" fill="#ffb4a1"/>
+  <rect x="336" y="132" width="9" height="9" rx="2" fill="#ffb4a1"/>
+  <text x="353" y="143" fill="#ffb4a1" font-size="16" font-weight="700" text-anchor="start">Parameter</text>
+  <rect x="268.8" y="102" width="45.150000000000006" height="2" rx="1" fill="#94c8ff"/>
+  <rect x="491" y="132" width="9" height="9" rx="2" fill="#94c8ff"/>
+  <text x="508" y="143" fill="#94c8ff" font-size="16" font-weight="700" text-anchor="start">Type</text>
+</svg>
