@@ -123,7 +123,14 @@ lists extensions and aliases.
 Profiles share lexical rules, with extra handling for constructs such as
 nested Rust comments, Python triple quotes, Lua long brackets, JavaScript
 templates and regexes, Markdown fences, HTML script and style blocks, and
-unified diffs. Coverage varies by profile. Identifiers, declaration roles and
+unified diffs. JSX and TSX support nested tags and expressions. Vue and
+Svelte recognize template expressions, common script and style language
+attributes, and embedded JavaScript SQL queries tagged with `sql`. The
+same scanners run inside Markdown fences. Twelve nested web contexts fit
+inline in a checkpoint. Deeper expressions may lose their surrounding
+context until a later delimiter or fence.
+
+Coverage varies by profile. Identifiers, declaration roles and
 regex boundaries are heuristic. Complex interpolation, nested Markdown,
 JSX markup and language-specific extensions can differ from a grammar.
 For symbol resolution, diagnostics or structural edits, use a parser or

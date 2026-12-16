@@ -58,7 +58,7 @@ pub(super) fn dispatch(lang: Language, line: &str, state: &mut State, emit: &mut
 fn embedded(lang: Language, line: &str, state: &mut State, emit: &mut Sink<'_>) {
     let flags = lang.profile().flags;
     if flags & MARKUP != 0 {
-        markup(line, state, emit);
+        markup(lang, line, state, emit);
     } else if flags & DIFF != 0 {
         let kind = if ["--- ", "+++ ", "diff ", "index "]
             .iter()
@@ -203,7 +203,10 @@ fn span_end(b: &[u8], mut i: usize, marker: u8, width: usize) -> Option<usize> {
 }
 
 fn closing(line: &str, lang: Language) -> Option<usize> {
-    let needle = if lang == Language::Css {
+    let needle = if matches!(
+        lang,
+        Language::Css | Language::Scss | Language::Sass | Language::Less
+    ) {
         "</style"
     } else {
         "</script"
@@ -221,10 +224,40 @@ fn closing(line: &str, lang: Language) -> Option<usize> {
         })
 }
 
-fn markup(line: &str, state: &mut State, emit: &mut Sink<'_>) {
+fn markup(lang: Language, line: &str, state: &mut State, emit: &mut Sink<'_>) {
     let b = line.as_bytes();
     let mut i = 0;
     while i < b.len() {
+        if matches!(lang, Language::Svelte | Language::Vue)
+            && !matches!(state.tag, Tag::Comment | Tag::Embedded(_))
+        {
+            let vue = lang == Language::Vue;
+            if !state.web.active()
+                && state.mode == Mode::Normal
+                && b[i] == b'{'
+                && (!vue || b.get(i + 1) == Some(&b'{'))
+            {
+                state.web.push(if vue {
+                    crate::web::Region::Vue
+                } else {
+                    crate::web::Region::Svelte
+                });
+                let end = i + 1 + usize::from(vue);
+                emit(Kind::Punctuation, i, end);
+                i = end;
+            }
+            if state.web.active() {
+                let script = if vue {
+                    Language::TypeScript
+                } else {
+                    Language::JavaScript
+                };
+                i += code(script, &line[i..], state, &mut |k, s, e| {
+                    emit(k, i + s, i + e)
+                });
+                continue;
+            }
+        }
         match state.tag {
             Tag::Embedded(child) => {
                 let end = closing(&line[i..], child).map_or(b.len(), |x| x + i);
@@ -237,7 +270,7 @@ fn markup(line: &str, state: &mut State, emit: &mut Sink<'_>) {
                 i = end;
                 state.tag = Tag::Outside;
                 state.mode = Mode::Normal;
-                state.interpolation = 0;
+                state.web = Default::default();
             }
             Tag::Outside if !b[i..].starts_with(b"<!--") => {
                 if b[i] != b'<' {
@@ -330,9 +363,36 @@ fn markup(line: &str, state: &mut State, emit: &mut Sink<'_>) {
                     i += 1;
                     while i < b.len()
                         && !b[i].is_ascii_whitespace()
-                        && !matches!(b[i], b'=' | b'<' | b'>' | b'"' | b'\'' | b'/')
+                        && !matches!(b[i], b'{' | b'=' | b'<' | b'>' | b'"' | b'\'' | b'/')
                     {
                         i += 1;
+                    }
+                    if child != Language::Plain && matches!(&line[start..i], "lang" | "type") {
+                        let after = line[i..].trim_start();
+                        if let Some(value) = after.strip_prefix('=') {
+                            let name = value
+                                .trim_start()
+                                .trim_start_matches(['\'', '"'])
+                                .split(['\'', '"', ' ', '>'])
+                                .next()
+                                .unwrap_or("");
+                            let profile = match (child, name) {
+                                (Language::JavaScript, "ts" | "text/typescript") => {
+                                    Language::TypeScript
+                                }
+                                (Language::JavaScript, "tsx") => Language::Tsx,
+                                (Language::JavaScript, "jsx") => Language::Jsx,
+                                (
+                                    Language::JavaScript,
+                                    "application/json" | "application/ld+json",
+                                ) => Language::Json,
+                                (Language::Css, "scss") => Language::Scss,
+                                (Language::Css, "sass") => Language::Sass,
+                                (Language::Css, "less") => Language::Less,
+                                _ => child,
+                            };
+                            state.tag = Tag::Inside(profile);
+                        }
                     }
                     emit(Kind::Attribute, start, i);
                 }

@@ -1,5 +1,9 @@
 //! A resumable lexer. Only the state at a line boundary must survive an edit.
-use crate::{Kind, Language, Token, language::*};
+use crate::{
+    Kind, Language, Token,
+    language::*,
+    web::{self, Action, Region},
+};
 
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
 pub(super) enum Mode {
@@ -32,7 +36,7 @@ pub(super) struct State {
     pub mode: Mode,
     pub tag: Tag,
     pub fence: Option<(u8, u32, Language)>,
-    pub interpolation: u16,
+    pub web: web::Stack,
 }
 
 /// A reusable cursor for streaming code, one logical line at a time.
@@ -309,14 +313,13 @@ fn scan_mode(
                 }
                 if byte == b'`'
                     && profile.flags & REGEX != 0
-                    && state.interpolation == 0
                     && b[i..].starts_with(b"${")
+                    && state.web.push(Region::Template)
                 {
                     if i > start {
                         emit(Kind::String, start, i);
                     }
                     emit(Kind::Punctuation, i, i + 2);
-                    state.interpolation = 1;
                     state.mode = Mode::Normal;
                     return i + 2;
                 }
@@ -436,9 +439,9 @@ fn opening(line: &str, i: usize, p: &Profile) -> Option<(Mode, usize)> {
     None
 }
 
-pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sink<'_>) {
+pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sink<'_>) -> usize {
     if lang == Language::Plain {
-        return;
+        return line.len();
     }
     let p = lang.profile();
     let f = p.flags;
@@ -456,17 +459,38 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
     let mut params = 0usize;
     let mut pending_args = false;
     let mut param_name = false;
-    if state.mode != Mode::Normal {
-        i = scan_mode(line, 0, state, &p, emit, 0);
-        expression = state.interpolation == 1 && line[..i].ends_with("${");
-    }
+    let mut sql_tag = false;
     while i < b.len() {
+        if state.mode != Mode::Normal && state.web.top() != Region::Sql {
+            i = scan_mode(line, i, state, &p, emit, i);
+            expression = state.web.top() == Region::Template && line[..i].ends_with("${");
+            continue;
+        }
         let c = b[i];
-        if c.is_ascii_whitespace() {
+        if c.is_ascii_whitespace() && state.mode == Mode::Normal {
             i += 1;
             continue;
         }
         let start = i;
+        if f & REGEX != 0 {
+            if sql_tag && c == b'`' && state.web.push(Region::Sql) {
+                emit(Kind::String, i, i + 1);
+                i += 1;
+                sql_tag = false;
+                continue;
+            }
+            sql_tag = false;
+            match web::step(lang, line, i, state, expression, emit) {
+                Action::Code => {}
+                Action::Continue(end) => {
+                    expression = matches!(b[end - 1], b'{');
+                    member = false;
+                    i = end;
+                    continue;
+                }
+                Action::Leave(end) => return end,
+            }
+        }
         if let Some((mode, j)) = opening(line, i, &p) {
             state.mode = mode;
             if f & DATA != 0
@@ -481,7 +505,7 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
             } else {
                 i = scan_mode(line, j, state, &p, emit, i);
             }
-            expression = state.interpolation == 1 && line[..i].ends_with("${");
+            expression = state.web.top() == Region::Template && line[..i].ends_with("${");
             member = false;
             continue;
         }
@@ -552,6 +576,7 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
                 continue;
             }
             let word = &line[start..i];
+            sql_tag = f & REGEX != 0 && word.eq_ignore_ascii_case("sql");
             let mut j = i;
             while b.get(j).is_some_and(u8::is_ascii_whitespace) {
                 j += 1
@@ -608,25 +633,6 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
             emit(kind, start, i);
             continue;
         }
-        if state.interpolation > 0 {
-            if c == b'{' {
-                state.interpolation = state.interpolation.saturating_add(1)
-            }
-            if c == b'}' {
-                state.interpolation -= 1;
-                if state.interpolation == 0 {
-                    emit(Kind::Punctuation, i, i + 1);
-                    state.mode = Mode::Quote {
-                        byte: b'`',
-                        width: 1,
-                        verbatim: false,
-                    };
-                    i = scan_mode(line, i + 1, state, &p, emit, i + 1);
-                    expression = state.interpolation != 0;
-                    continue;
-                }
-            }
-        }
         if c == b'(' && (pending_args || expect == Some(Kind::Function)) {
             params = 1;
             param_name = true;
@@ -649,6 +655,7 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
         i += 1;
         if !punctuation {
             while i < b.len()
+                && !(f & REGEX != 0 && b[i] == b'<')
                 && matches!(b[i], b'=' | b'>' | b'<' | b'&' | b'|' | b'+' | b'-')
                 && !p.line.iter().any(|d| b[i..].starts_with(d.as_bytes()))
             {
@@ -665,4 +672,5 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
             i,
         );
     }
+    line.len()
 }
