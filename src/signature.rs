@@ -16,6 +16,7 @@ pub(super) enum Signature {
 }
 
 impl Signature {
+    #[inline]
     pub fn identifier(
         &mut self,
         word: &str,
@@ -60,6 +61,7 @@ impl Signature {
         }
         kind
     }
+    #[inline]
     pub fn delimiter(&mut self, c: u8, typed: bool) {
         match self {
             Self::Idle => {}

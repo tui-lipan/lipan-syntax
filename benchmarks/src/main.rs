@@ -1,5 +1,6 @@
 //! An independent benchmark binary so dependencies never enter the library.
-use lipan_syntax::{Document, Language, highlight};
+mod corpus;
+use lipan_syntax::{Document, Language, LineIndex, highlight};
 use std::{hint::black_box, sync::Arc, time::Instant};
 use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet};
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
@@ -33,6 +34,12 @@ fn measure(label: &str, mut work: impl FnMut() -> usize) {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--corpus") {
+        let path = std::env::args()
+            .nth(2)
+            .expect("Pass the path to a tui-lipan clone");
+        return corpus::run(&path);
+    }
     let source: Arc<str> = std::env::args()
         .nth(1)
         .map(|p| std::fs::read_to_string(p).unwrap())
@@ -77,7 +84,15 @@ fn main() {
         "type",
         "variable",
     ]);
-    measure("lipan-syntax", || {
+    measure("lipan-syntax 0.1.0", || {
+        let mut count = 0;
+        lipan_syntax_v1::highlight(lipan_syntax_v1::Language::Rust, &source, |token| {
+            black_box(token);
+            count += 1;
+        });
+        count
+    });
+    measure("lipan-syntax current", || {
         let mut count = 0;
         highlight(Language::Rust, &source, |t| {
             black_box(t);
@@ -134,4 +149,44 @@ fn main() {
             count
         });
     }
+
+    let mut lines: Vec<&str> = source.split('\n').collect();
+    let mut index = LineIndex::new(Language::Rust, lines.iter());
+    let row = lines.iter().position(|l| l.contains("let "));
+    if let Some(row) = row {
+        let original = lines[row];
+        let edited = original.replacen("let ", "let  ", 1);
+        let mut flip = false;
+        measure("line edit + restyle", || {
+            flip = !flip;
+            lines[row] = if flip { &edited } else { original };
+            let change = index.update(row..row + 1, 1, |i| lines[i]).unwrap();
+            let mut cursor = index.highlighter_at(row).unwrap();
+            let mut count = 0;
+            for i in change.new {
+                cursor.line(lines[i], |t| {
+                    black_box(t);
+                    count += 1;
+                });
+            }
+            count
+        });
+    }
+    let raw = format!("r#\"{}\"#", "a".repeat(1 << 20));
+    measure("0.1.0 1 MiB raw literal", || {
+        let mut count = 0;
+        lipan_syntax_v1::highlight(lipan_syntax_v1::Language::Rust, black_box(&raw), |token| {
+            black_box(token);
+            count += 1;
+        });
+        count
+    });
+    measure("current 1 MiB raw literal", || {
+        let mut count = 0;
+        highlight(Language::Rust, black_box(&raw), |t| {
+            black_box(t);
+            count += 1;
+        });
+        count
+    });
 }

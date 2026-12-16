@@ -7,7 +7,7 @@ standard library. It requires Rust 1.96 or newer.
 
 ```toml
 [dependencies]
-lipan-syntax = "0.1"
+lipan-syntax = "0.2"
 ```
 
 ## Color a buffer
@@ -140,7 +140,8 @@ input falls back to plain text. The [registry](https://github.com/tui-lipan/lipa
 lists extensions and aliases.
 
 A small signature grammar tracks function declarations across lines, including
-generic type arguments and nested parameter lists. Profiles share lexical rules, with extra handling for constructs such as
+generic type arguments and nested parameter lists. Profiles share lexical
+rules, with extra handling for constructs such as
 nested Rust comments, Python triple quotes, Lua long brackets, JavaScript
 templates and regexes, Markdown fences, HTML script and style blocks, and
 unified diffs. JSX and TSX support nested tags and expressions. Vue and
@@ -157,7 +158,8 @@ For symbol resolution, diagnostics or structural edits, use a parser or
 language server alongside the highlighter.
 
 See [benchmarks](https://github.com/tui-lipan/lipan-syntax/blob/main/BENCHMARKS.md)
-for full-buffer, edit, viewport and allocation measurements.
+for full-buffer, edit, viewport and allocation measurements, and for role
+agreement on a pinned Rust, Python and JavaScript corpus.
 
 ## License
 

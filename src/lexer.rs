@@ -75,7 +75,7 @@ impl Highlighter {
     pub(super) fn feed(&mut self, line: &str, mut emit: impl FnMut(Kind, usize, usize)) {
         let line = line.strip_suffix('\r').unwrap_or(line);
         if let Some(definition) = self.dialect {
-            scan(
+            scan::<false>(
                 self.language,
                 line,
                 &mut self.state,
@@ -364,6 +364,7 @@ fn scan_mode(
     i
 }
 
+#[inline(always)]
 fn opening(line: &str, i: usize, p: &Profile) -> Option<(Mode, usize)> {
     let b = line.as_bytes();
     let v = b[i];
@@ -466,16 +467,27 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
     if lang == Language::Plain {
         return line.len();
     }
-    scan(lang, line, state, emit, None)
+    // Give the compiler a constant profile for Rust (raw and byte strings,
+    // lifetime syntax and nested comments) without duplicating lexer logic.
+    if lang == Language::Rust {
+        scan::<true>(lang, line, state, emit, None)
+    } else {
+        scan::<false>(lang, line, state, emit, None)
+    }
 }
 
-fn scan(
+fn scan<const RUST_PROFILE: bool>(
     lang: Language,
     line: &str,
     state: &mut State,
     emit: &mut Sink<'_>,
     dialect: Option<&crate::Dialect>,
 ) -> usize {
+    let (lang, dialect) = if RUST_PROFILE {
+        (Language::Rust, None)
+    } else {
+        (lang, dialect)
+    };
     let p = dialect.map_or_else(|| lang.profile(), |d| d.profile);
     let f = p.flags;
     let typed = matches!(
