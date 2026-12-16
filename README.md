@@ -112,6 +112,25 @@ bytes from the beginning of the stream. Memory depends on the longest
 incomplete line. Previewing a growing line rescans it, so preview once per
 paint for very long lines.
 
+## Language extensions
+
+Build a dialect from a built-in code language or `Plain`. A static definition
+can override keyword roles and comment markers without editing the registry.
+Share its cursor with `LineIndex::from_cursor` or `Stream::from_cursor`.
+
+```rust
+use lipan_syntax::{Dialect, Kind, Language};
+
+static MODEL: Dialect = Dialect::new(Language::Plain)
+    .words(&[("model", Kind::Keyword), ("Vector", Kind::Type)])
+    .line_comments(&["%%"])
+    .block_comment(Some(("(*", "*)")), true);
+let mut lexer = MODEL.highlighter().unwrap();
+let mut roles = Vec::new();
+lexer.line("model Vector %% a vector", |t| roles.push(t.kind));
+assert_eq!(roles, [Kind::Keyword, Kind::Type, Kind::Comment]);
+```
+
 ## Language coverage
 
 `Language::ALL` enumerates 100 language and file-format profiles plus plain
@@ -120,7 +139,8 @@ and `detect` for interpreter lines, paths and distinctive headers. Unknown
 input falls back to plain text. The [registry](https://github.com/tui-lipan/lipan-syntax/blob/main/src/language.rs)
 lists extensions and aliases.
 
-Profiles share lexical rules, with extra handling for constructs such as
+A small signature grammar tracks function declarations across lines, including
+generic type arguments and nested parameter lists. Profiles share lexical rules, with extra handling for constructs such as
 nested Rust comments, Python triple quotes, Lua long brackets, JavaScript
 templates and regexes, Markdown fences, HTML script and style blocks, and
 unified diffs. JSX and TSX support nested tags and expressions. Vue and

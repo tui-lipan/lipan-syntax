@@ -27,7 +27,7 @@ pub(crate) const GO: u32 = 1 << 19;
 pub(crate) const RUBY: u32 = 1 << 20;
 pub(crate) const YAML: u32 = 1 << 21;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Profile {
     pub line: &'static [&'static str],
     pub block: Option<(&'static str, &'static str)>,

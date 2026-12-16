@@ -53,4 +53,7 @@ mod stream;
 pub use stream::Stream;
 mod editor;
 pub use editor::{BracketPair, Fold, InvalidToken, LineIndex, highlight_with_semantics, structure};
+mod dialect;
 mod web;
+pub use dialect::Dialect;
+mod signature;

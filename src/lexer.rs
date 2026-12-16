@@ -37,6 +37,7 @@ pub(super) struct State {
     pub tag: Tag,
     pub fence: Option<(u8, u32, Language)>,
     pub web: web::Stack,
+    pub signature: crate::signature::Signature,
 }
 
 /// A reusable cursor for streaming code, one logical line at a time.
@@ -45,6 +46,7 @@ pub(super) struct State {
 pub struct Highlighter {
     language: Language,
     pub(super) state: State,
+    pub(super) dialect: Option<&'static crate::Dialect>,
 }
 
 impl Highlighter {
@@ -52,6 +54,7 @@ impl Highlighter {
         Self {
             language,
             state: State::default(),
+            dialect: None,
         }
     }
 
@@ -71,7 +74,17 @@ impl Highlighter {
 
     pub(super) fn feed(&mut self, line: &str, mut emit: impl FnMut(Kind, usize, usize)) {
         let line = line.strip_suffix('\r').unwrap_or(line);
-        crate::markup::dispatch(self.language, line, &mut self.state, &mut emit);
+        if let Some(definition) = self.dialect {
+            scan(
+                self.language,
+                line,
+                &mut self.state,
+                &mut emit,
+                Some(definition),
+            );
+        } else {
+            crate::markup::dispatch(self.language, line, &mut self.state, &mut emit);
+        }
     }
 }
 
@@ -443,8 +456,22 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
     if lang == Language::Plain {
         return line.len();
     }
-    let p = lang.profile();
+    scan(lang, line, state, emit, None)
+}
+
+fn scan(
+    lang: Language,
+    line: &str,
+    state: &mut State,
+    emit: &mut Sink<'_>,
+    dialect: Option<&crate::Dialect>,
+) -> usize {
+    let p = dialect.map_or_else(|| lang.profile(), |d| d.profile);
     let f = p.flags;
+    let typed = matches!(
+        lang,
+        Language::Rust | Language::TypeScript | Language::Tsx | Language::Kotlin | Language::Swift
+    );
     let b = line.as_bytes();
     let mut i = 0;
     let mut expect = None;
@@ -456,9 +483,6 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
     } else {
         usize::MAX
     };
-    let mut params = 0usize;
-    let mut pending_args = false;
-    let mut param_name = false;
     let mut sql_tag = false;
     while i < b.len() {
         if state.mode != Mode::Normal && state.web.top() != Region::Sql {
@@ -582,41 +606,40 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
                 j += 1
             }
             let next = b.get(j).copied();
-            let declaration = expect == Some(Kind::Function);
-            let kind = if f & (DATA | CSS) != 0 && matches!(next, Some(b':' | b'=')) {
-                Kind::Property
-            } else if f & RUST != 0 && next == Some(b'!') && b.get(j + 1) != Some(&b'=') {
-                Kind::Macro
-            } else if let Some(k) = expect.take() {
-                k
-            } else if member {
-                if next == Some(b'(') {
-                    Kind::Function
-                } else {
+            let kind = state.signature.identifier(word, next, || {
+                if f & (DATA | CSS) != 0 && matches!(next, Some(b':' | b'=')) {
                     Kind::Property
-                }
-            } else if let Some(k) = lang.classify(word) {
-                k
-            } else if param_name && params == 1 {
-                Kind::Parameter
-            } else if next == Some(b'(') {
-                Kind::Function
-            } else if next == Some(b':') && b.get(j + 1) == Some(&b':') {
-                Kind::Namespace
-            } else if c.is_ascii_uppercase() {
-                if word.len() > 1 && word.bytes().all(|x| !x.is_ascii_lowercase()) {
-                    Kind::Constant
+                } else if f & RUST != 0 && next == Some(b'!') && b.get(j + 1) != Some(&b'=') {
+                    Kind::Macro
+                } else if let Some(k) = expect.take() {
+                    k
+                } else if member {
+                    if next == Some(b'(') {
+                        Kind::Function
+                    } else {
+                        Kind::Property
+                    }
+                } else if let Some(k) = dialect
+                    .and_then(|d| d.classify(word))
+                    .or_else(|| lang.classify(word))
+                {
+                    k
+                } else if next == Some(b'(') {
+                    Kind::Function
+                } else if next == Some(b':') && b.get(j + 1) == Some(&b':') {
+                    Kind::Namespace
+                } else if c.is_ascii_uppercase() {
+                    if word.len() > 1 && word.bytes().all(|x| !x.is_ascii_lowercase()) {
+                        Kind::Constant
+                    } else {
+                        Kind::Type
+                    }
                 } else {
-                    Kind::Type
+                    Kind::Variable
                 }
-            } else {
-                Kind::Variable
-            };
-            param_name = false;
-            pending_args = declaration && next == Some(b'(');
+            });
             if kind == Kind::Keyword {
                 expect = match word {
-                    "fn" | "def" | "function" | "func" | "fun" | "sub" => Some(Kind::Function),
                     "class" | "struct" | "enum" | "interface" | "trait" | "type" | "record" => {
                         Some(Kind::Type)
                     }
@@ -633,19 +656,8 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
             emit(kind, start, i);
             continue;
         }
-        if c == b'(' && (pending_args || expect == Some(Kind::Function)) {
-            params = 1;
-            param_name = true;
-        } else if params != 0 {
-            match c {
-                b'(' | b'[' | b'{' => params += 1,
-                b')' | b']' | b'}' => params -= 1,
-                b',' if params == 1 => param_name = true,
-                _ => {}
-            }
-        }
+        state.signature.delimiter(c, typed);
         expect = None;
-        pending_args = false;
         member = c == b'.';
         expression = !matches!(c, b')' | b']' | b'}' | b'.');
         let punctuation = matches!(
@@ -655,6 +667,9 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
         i += 1;
         if !punctuation {
             while i < b.len()
+                && !(typed
+                    && state.signature != crate::signature::Signature::Idle
+                    && matches!(b[i], b'<' | b'>'))
                 && !(f & REGEX != 0 && b[i] == b'<')
                 && matches!(b[i], b'=' | b'>' | b'<' | b'&' | b'|' | b'+' | b'-')
                 && !p.line.iter().any(|d| b[i..].starts_with(d.as_bytes()))

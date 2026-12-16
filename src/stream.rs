@@ -12,8 +12,14 @@ pub struct Stream {
 
 impl Stream {
     pub fn new(language: Language) -> Self {
+        Self::from_cursor(Highlighter::new(language))
+    }
+
+    /// Start with a dialect cursor or an existing lexer checkpoint.
+    /// Byte offsets are relative to the beginning of this stream.
+    pub fn from_cursor(cursor: Highlighter) -> Self {
         Self {
-            cursor: Highlighter::new(language),
+            cursor,
             tail: String::new(),
             offset: 0,
         }

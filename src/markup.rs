@@ -271,6 +271,7 @@ fn markup(lang: Language, line: &str, state: &mut State, emit: &mut Sink<'_>) {
                 state.tag = Tag::Outside;
                 state.mode = Mode::Normal;
                 state.web = Default::default();
+                state.signature = Default::default();
             }
             Tag::Outside if !b[i..].starts_with(b"<!--") => {
                 if b[i] != b'<' {

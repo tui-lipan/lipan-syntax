@@ -104,3 +104,26 @@ fn only_the_first_nonspace_hash_starts_a_cpp_directive() {
     assert_eq!(tokens[0], (Directive, "#define"));
     assert_eq!(tokens.iter().filter(|(k, _)| *k == Directive).count(), 1);
 }
+
+#[test]
+fn generic_and_multiline_signatures_retain_parameter_context() {
+    let source = "pub fn map_values<T: Into<Vec<u8>>>(\nmut values: HashMap<K, V>,\napply: fn(K, V) -> T,\n) { apply(k, v); }";
+    let parts = spans(Rust, source);
+    let params: Vec<_> = parts
+        .iter()
+        .filter(|(k, _)| *k == Parameter)
+        .map(|p| p.1)
+        .collect();
+    assert_eq!(params, ["values", "apply"]);
+    assert!(parts.contains(&(Function, "map_values")));
+    assert!(parts.contains(&(Function, "apply")));
+    let params: Vec<_> = spans(
+        TypeScript,
+        "function show<T>(\nfoo: Map<K,V>,\nbar = [1,2],\nname: string\n) {}",
+    )
+    .into_iter()
+    .filter(|(k, _)| *k == Parameter)
+    .map(|p| p.1)
+    .collect();
+    assert_eq!(params, ["foo", "bar", "name"]);
+}
