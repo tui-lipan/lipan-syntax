@@ -95,51 +95,111 @@ fn markdown(line: &str, emit: &mut Sink<'_>) {
         emit(Kind::Punctuation, i, i + 1);
         i += 1;
     }
-    // Consume each delimiter run once. Unclosed delimiters stay plain.
+    // A failed closer search scans the rest of the line. Remember failures
+    // per marker and width so malformed input cannot force quadratic work.
+    // Very long runs share the last bit for that marker.
+    let mut exhausted = [0u64; 4];
     while i < b.len() {
-        let c = b[i];
-        if c == b'\\' {
-            i += 2;
-            continue;
-        }
-        if c == b'[' {
-            if let Some(close) = line[i + 1..].find("](") {
-                let j = i + 1 + close + 2;
-                if let Some(end) = line[j..].find(')') {
-                    emit(Kind::Link, i, j + end + 1);
-                    i = j + end + 1;
-                    continue;
-                }
-            }
-            break;
-        }
-        if matches!(c, b'`' | b'*' | b'_' | b'~') {
-            let start = i;
-            while b.get(i) == Some(&c) {
-                i += 1
-            }
-            if c == b'_' && start > 0 && b[start - 1].is_ascii_alphanumeric() {
+        let marker = b[i];
+        let slot = match marker {
+            b'\\' => {
+                i += 2;
                 continue;
             }
-            let marker = &line[start..i];
-            if let Some(end) = line[i..].find(marker) {
-                i += end + marker.len();
-                emit(
-                    if c == b'`' {
-                        Kind::Code
-                    } else {
-                        Kind::Emphasis
-                    },
-                    start,
-                    i,
-                );
+            b'[' => {
+                if let Some(end) = link_end(b, i + 1) {
+                    emit(Kind::Link, i, end);
+                    i = end;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            b'`' => 0,
+            b'*' => 1,
+            b'_' => 2,
+            b'~' => 3,
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let start = i;
+        while b.get(i) == Some(&marker) {
+            i += 1;
+        }
+        let width = i - start;
+        let bit = 1 << (width - 1).min(63);
+        if exhausted[slot] & bit != 0
+            || (marker != b'`' && b.get(i).is_none_or(u8::is_ascii_whitespace))
+            || (marker == b'_' && start > 0 && b[start - 1].is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        if let Some(end) = span_end(b, i, marker, width) {
+            let kind = if marker == b'`' {
+                Kind::Code
             } else {
-                break;
+                Kind::Emphasis
+            };
+            emit(kind, start, end);
+            i = end;
+        } else {
+            exhausted[slot] |= bit;
+        }
+    }
+}
+
+// Stop at the next unescaped label opener, including in an unfinished
+// destination. This bounds lookahead and lets the next link stand alone.
+fn link_end(b: &[u8], mut i: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'[' => return None,
+            b']' if depth == 0 => {
+                if b.get(i + 1) != Some(&b'(') {
+                    return None;
+                }
+                depth = 1;
+                i += 1;
+            }
+            b'(' if depth != 0 => depth += 1,
+            b')' if depth != 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn span_end(b: &[u8], mut i: usize, marker: u8, width: usize) -> Option<usize> {
+    while i < b.len() {
+        // Backslashes in Markdown code spans are literal.
+        if marker != b'`' && b[i] == b'\\' {
+            i += 2;
+        } else if b[i] == marker {
+            let start = i;
+            while b.get(i) == Some(&marker) {
+                i += 1;
+            }
+            if i - start == width
+                && (marker == b'`' || !b[start - 1].is_ascii_whitespace())
+                && !(marker == b'_' && b.get(i).is_some_and(u8::is_ascii_alphanumeric))
+            {
+                return Some(i);
             }
         } else {
             i += 1;
         }
     }
+    None
 }
 
 fn closing(line: &str, lang: Language) -> Option<usize> {
@@ -156,7 +216,7 @@ fn closing(line: &str, lang: Language) -> Option<usize> {
                 && line
                     .as_bytes()
                     .get(i + needle.len())
-                    .is_none_or(|b| b.is_ascii_whitespace() || *b == b'>'))
+                    .is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/')))
             .then_some(i)
         })
 }
@@ -188,9 +248,15 @@ fn markup(line: &str, state: &mut State, emit: &mut Sink<'_>) {
                 let start = i;
                 i += 1 + usize::from(close);
                 let name = i;
+                // A comparison or a lone '<' at end of line is text.
+                if !b.get(i).is_some_and(|c| {
+                    c.is_ascii_alphabetic() || matches!(c, b':' | b'!' | b'?' | b'_') || *c >= 128
+                }) {
+                    continue;
+                }
                 while b.get(i).is_some_and(|c| {
                     c.is_ascii_alphanumeric()
-                        || matches!(c, b':' | b'-' | b'!' | b'?' | b'_')
+                        || matches!(c, b':' | b'-' | b'!' | b'?' | b'_' | b'.')
                         || *c >= 128
                 }) {
                     i += 1
@@ -243,6 +309,9 @@ fn markup(line: &str, state: &mut State, emit: &mut Sink<'_>) {
                         };
                     }
                     emit(Kind::String, start, i);
+                } else if b[i] == b'<' {
+                    // Recover from a partial tag as the next one is typed.
+                    state.tag = Tag::Outside;
                 } else if b[i] == b'>' || b[i..].starts_with(b"/>") {
                     let empty = b[i] == b'/';
                     i += 1 + usize::from(empty);
@@ -261,7 +330,7 @@ fn markup(line: &str, state: &mut State, emit: &mut Sink<'_>) {
                     i += 1;
                     while i < b.len()
                         && !b[i].is_ascii_whitespace()
-                        && !matches!(b[i], b'=' | b'>' | b'"' | b'\'' | b'/')
+                        && !matches!(b[i], b'=' | b'<' | b'>' | b'"' | b'\'' | b'/')
                     {
                         i += 1;
                     }
