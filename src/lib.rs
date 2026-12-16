@@ -51,3 +51,5 @@ mod document;
 pub use document::{Change, Document};
 mod stream;
 pub use stream::Stream;
+mod editor;
+pub use editor::{BracketPair, Fold, InvalidToken, LineIndex, highlight_with_semantics, structure};

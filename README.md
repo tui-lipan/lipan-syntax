@@ -60,6 +60,37 @@ For a rope or custom line index, copy a `Highlighter` at line boundaries.
 Its `line` method takes a complete line without the newline and emits
 line-relative offsets. Use `Document::highlighter_at` to resume from an index.
 
+## Ropes and editor services
+
+`LineIndex` retains lexer checkpoints while your rope or line store owns all
+text and byte offsets. Supply only changed rows and any continuation rows
+it requests. A same-line edit that preserves lexer state reads just that row.
+Changing the line count moves the affected suffix of the checkpoint vector.
+
+```rust
+use lipan_syntax::{Kind, Language, LineIndex, Token, highlight_with_semantics, structure};
+let mut rows = ["fn f() {", "    work();", "}"];
+let mut index = LineIndex::new(Language::Rust, rows);
+rows[1] = "    run();";
+let change = index.update(1..2, 1, |i| rows[i]).unwrap();
+assert_eq!(change.new, 1..2);
+let mut visible = index.highlighter_at(1).unwrap();
+visible.line(rows[1], |t| assert!(t.range.end <= rows[1].len()));
+
+let text = rows.join("\n");
+structure(Language::Rust, &text, |_| {}, |fold| assert_eq!(fold.rows, 0..3));
+let roles = [Token { kind: Kind::Builtin, range: 13..16 }];
+highlight_with_semantics(Language::Rust, &text, &roles, |t| {
+    if t.kind == Kind::Builtin { assert_eq!(&text[t.range], "run"); }
+}).unwrap();
+```
+
+`structure` uses lexical punctuation to report bracket pairs and multiline
+folds, including Markdown code fences. For semantic overlays, convert
+language server positions to byte offsets for the current text version
+and supply sorted, disjoint, single-line tokens. Reject stale responses
+before applying any overlay. Semantic spans override lexical roles.
+
 ## Preview a stream
 
 ```rust
