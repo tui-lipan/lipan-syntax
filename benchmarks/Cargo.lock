@@ -109,7 +109,7 @@ name = "highlight-comparison"
 version = "0.0.0"
 dependencies = [
  "lipan-syntax 0.1.0",
- "lipan-syntax 0.2.0",
+ "lipan-syntax 0.2.1",
  "stats_alloc",
  "syntect",
  "tree-sitter-highlight",
@@ -148,7 +148,7 @@ checksum = "3dc1ac706430d17ba1b1175e72e68187fa07a4a7815e415d61b159242fb49af9"
 
 [[package]]
 name = "lipan-syntax"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "memchr"

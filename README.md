@@ -7,13 +7,13 @@
 <p align="center">
   <a href="https://crates.io/crates/lipan-syntax">crates.io</a>
   ·
-  <a href="https://docs.rs/lipan-syntax">API reference</a>
+  <a href="https://docs.rs/lipan-syntax/latest/lipan_syntax/">API reference</a>
   ·
-  <a href="#performance">Performance</a>
+  <a href="https://github.com/tui-lipan/lipan-syntax/blob/main/README.md#performance">Performance</a>
   ·
   <a href="https://github.com/tui-lipan/lipan-syntax/actions/workflows/ci.yml">CI</a>
   ·
-  <a href="#license">MIT or Apache-2.0</a>
+  <a href="https://github.com/tui-lipan/lipan-syntax/blob/main/README.md#license">MIT or Apache-2.0</a>
 </p>
 
 A code block arrives a few characters at a time. Your editor scrolls to the middle
@@ -23,6 +23,8 @@ lipan-syntax keeps enough context to highlight each of these cases.
 It recognizes **100 language and file-format profiles** plus plain text. The same
 safe Rust code runs on native targets and WebAssembly, with no external dependencies.
 You choose the colors.
+
+![The highlighter identifies fn as a keyword, greet as a function, name as a parameter and str as a type. The application chooses the colors.](https://raw.githubusercontent.com/tui-lipan/lipan-syntax/a5c61862b009d51ca6c3fe750e219e1730c81d01/docs/figures/example.svg)
 
 ## Highlight your first line
 
@@ -44,10 +46,11 @@ highlight(language, source, |token| {
 assert_eq!(functions, ["greet"]);
 ```
 
-Each token has a role such as `Keyword`, `Function` or `Comment` and a **UTF-8
-byte range**. The ranges arrive in order, never overlap and can slice the
-source directly. Render gaps in your default style to preserve whitespace and
-line endings. The callback lets you paint as you go without collecting a list.
+In this example, `fn` is a keyword, `greet` a function, `name` a parameter
+and `str` a type. Each token has a role and a **UTF-8 byte range**. The ranges
+arrive in order and never overlap. Slice the source directly and render gaps
+in your default style to preserve whitespace and line endings. The callback
+lets you paint as you go without collecting a list.
 
 ## Performance
 
@@ -59,6 +62,8 @@ This Linux x86-64 benchmark used the same 91,180 bytes for all three libraries.
 | **lipan-syntax 0.2.0** | Classify text and emit token roles | **0.55 ms** |
 | tree-sitter-highlight 0.27.3 | Parse Rust and run highlight queries | 13.29 ms |
 | Syntect 5.3 with Oniguruma | Match scopes and resolve theme styles | 47.01 ms |
+
+![A pass took 0.55 ms for token roles, 13.29 ms for parsing and queries, and 47.01 ms for scopes and styles.](https://raw.githubusercontent.com/tui-lipan/lipan-syntax/a5c61862b009d51ca6c3fe750e219e1730c81d01/docs/figures/performance.svg)
 
 Choose based on the output you need. A lexical highlighter can color an
 unfinished line. A parser can also tell you how an expression fits into
