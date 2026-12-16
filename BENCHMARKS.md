@@ -1,5 +1,12 @@
 # Highlighting measurements
 
+Use the [full-buffer comparison](#020-editor-and-scanner-comparison) to estimate
+the cost of opening a file. For an editor, look at the 50-row viewport and
+single-row edit in the same table. To see which text receives the same
+roles across engines, start with the [source comparison](#comparing-roles-on-real-sources).
+
+## Run the benchmark
+
 The independent benchmark package keeps comparison libraries out of the
 published library. Use a release build on a quiet machine. It needs a C
 compiler for Oniguruma and tree-sitter. From this repository run
@@ -36,6 +43,11 @@ The executable links 0.1.0 from crates.io and the current checkout.
 | Current explicit row edit and restyle | 0.52 µs | 0 |
 | 0.1.0 single 1 MiB raw string | 298.49 µs | 0 |
 | 0.2.0 single 1 MiB raw string | 77.04 µs | 0 |
+
+lipan-syntax emits roles, Syntect resolves colors and Tree-sitter builds a
+parse tree and applies queries. The timings cover different kinds of output.
+Counts include only Rust allocator calls. Native C allocations, including
+parser storage, are invisible to this counter.
 
 The row edit measures `LineIndex` with pre-split lines and a known changed
 range. It includes fetching changed lines, updating the checkpoints and

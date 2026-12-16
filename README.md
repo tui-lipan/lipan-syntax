@@ -1,36 +1,113 @@
-# lipan-syntax
+<h1 align="center">lipan-syntax</h1>
 
-Highlight UTF-8 code, Markdown and diffs in Rust. Render a file in one pass,
-resume at a visible line, or preview incomplete lines from a streaming
-assistant. The library uses safe Rust and has no dependencies outside the
-standard library. It requires Rust 1.96 or newer.
+<p align="center">
+  Highlight code as you open a file, edit a line or stream a Markdown reply.
+</p>
 
-```toml
-[dependencies]
-lipan-syntax = "0.2"
-```
+<p align="center">
+  <a href="https://crates.io/crates/lipan-syntax">crates.io</a>
+  ·
+  <a href="https://docs.rs/lipan-syntax">API reference</a>
+  ·
+  <a href="#performance">Performance</a>
+  ·
+  <a href="https://github.com/tui-lipan/lipan-syntax/actions/workflows/ci.yml">CI</a>
+  ·
+  <a href="#license">MIT or Apache-2.0</a>
+</p>
 
-## Color a buffer
+A code block arrives a few characters at a time. Your editor scrolls to the middle
+of a file. Someone types `/*` and the next three lines become a comment.
+lipan-syntax keeps enough context to highlight each of these cases.
+
+It recognizes **100 language and file-format profiles** plus plain text. The same
+safe Rust code runs on native targets and WebAssembly, with no external dependencies.
+You choose the colors.
+
+## Highlight your first line
+
+Run `cargo add lipan-syntax` with Rust 1.96 or later. Give the highlighter the
+filename and source, then use each token's range to read the original text.
 
 ```rust
 use lipan_syntax::{Kind, Language, highlight};
 
 let source = "fn greet(name: &str) {}";
-let lang = Language::detect("src/main.rs", source);
-highlight(lang, source, |token| {
-    let text = &source[token.range];
+let language = Language::detect("src/main.rs", source);
+let mut functions = Vec::new();
+
+highlight(language, source, |token| {
     if token.kind == Kind::Function {
-        assert_eq!(text, "greet");
+        functions.push(&source[token.range]);
     }
 });
+assert_eq!(functions, ["greet"]);
 ```
 
-A token pairs a semantic role with a nonempty, half-open byte range. Ranges
-are sorted, nonoverlapping and safe to slice. Render gaps in the original
-source using the default style, including line endings. Map roles to your
-own colors and use a fallback arm for future roles. No token list is allocated.
+Each token has a role such as `Keyword`, `Function` or `Comment` and a **UTF-8
+byte range**. The ranges arrive in order, never overlap and can slice the
+source directly. Render gaps in your default style to preserve whitespace and
+line endings. The callback lets you paint as you go without collecting a list.
+
+## Performance
+
+A full pass over 2,861 lines of Rust took **0.55 ms** with lipan-syntax.
+This Linux x86-64 benchmark used the same 91,180 bytes for all three libraries.
+
+| Highlighter | Work included | Median time |
+|---|---|---:|
+| **lipan-syntax 0.2.0** | Classify text and emit token roles | **0.55 ms** |
+| tree-sitter-highlight 0.27.3 | Parse Rust and run highlight queries | 13.29 ms |
+| Syntect 5.3 with Oniguruma | Match scopes and resolve theme styles | 47.01 ms |
+
+Choose based on the output you need. A lexical highlighter can color an
+unfinished line. A parser can also tell you how an expression fits into
+the program. These times exclude setup, file loading and drawing.
+
+Once the file was indexed, highlighting the middle 50 rows took **4.57 µs**.
+Updating and restyling a known changed row took **0.52 µs**, excluding the
+editor's own text mutation. Opening a multiline comment can require scanning
+to the end of the file. The [benchmark guide](https://github.com/tui-lipan/lipan-syntax/blob/main/BENCHMARKS.md) also compares
+token classifications on seven real source files.
+
+## Choose where to keep the text
+
+| What you are building | Start with | Token offsets |
+|---|---|---|
+| A file preview or code block | `highlight` | From the start of the text |
+| An editor that supplies complete snapshots | `Document` | From the start of the document |
+| An editor that owns a rope or list of rows | `LineIndex` and `Highlighter::line` | From the start of the row |
+| A chat or agent that receives chunks | `Stream` | From the start of the stream |
+
+## Preview a stream
+
+The first chunk below ends halfway through the Rust keyword `let`. Show the
+pending text immediately. When the rest arrives, replace that preview with
+the complete token.
+
+```rust
+use lipan_syntax::{Kind, Language, Stream};
+
+let mut stream = Stream::new(Language::Markdown);
+let mut committed = Vec::new();
+stream.push("```rust\nle", |t| committed.push(t));
+assert_eq!(stream.pending(), "le");
+stream.preview(|t| assert_eq!(t.range, 8..10));
+
+stream.push("t π = 3;\n```", |t| committed.push(t));
+stream.finish(|t| committed.push(t));
+assert!(committed.iter().any(|t| t.kind == Kind::Keyword && t.range == (8..11)));
+```
+
+Pass decoded UTF-8 chunks. `push` commits each complete line once. Call
+`finish` at the end to commit any remaining text. Memory depends on the
+longest unfinished line. Each preview scans that line again, so for very
+long lines request one preview per frame.
 
 ## Update an editor
+
+Inserting a comment opener changes the color of the next line even though
+its text stays the same. `Document` reports the rows that need repainting.
 
 ```rust
 use lipan_syntax::{Document, Kind, Language};
@@ -41,6 +118,7 @@ let next: Arc<str> = "first\n/* open\ninside\n*/\nlast".into();
 let change = doc.update(next);
 assert_eq!(change.old, 1..4);
 assert_eq!(change.new, 1..4);
+
 doc.highlight(2..3, |row, token| {
     assert_eq!(row, 2);
     assert_eq!(token.kind, Kind::Comment);
@@ -48,69 +126,61 @@ doc.highlight(2..3, |row, token| {
 });
 ```
 
-Pass an existing `Arc<str>` to share a text snapshot. `Document` stores a
-line index and lexer checkpoints. It compares common bytes and relexes from
-the first changed line until the unchanged suffix has the same incoming
-lexer state. An edit that opens a block comment can affect the entire tail.
-Byte length changes shift subsequent line offsets. Splice `change.new` in
-place of `change.old` in a row cache, or just request a visible range.
-Rows are zero-based, including an empty final row after a trailing LF.
+Replace `change.old` in your row cache with `change.new` from the updated
+document. Rows start at zero and include an empty last row after a trailing
+LF. Passing an `Arc<str>` lets the editor share the source with the highlighter.
 
-For a rope or custom line index, copy a `Highlighter` at line boundaries.
-Its `line` method takes a complete line without the newline and emits
-line-relative offsets. Use `Document::highlighter_at` to resume from an index.
+The document remembers how each line starts, including whether it is inside
+a comment or string. Scanning stops when the unchanged suffix has the same
+incoming state. Changing the byte length also shifts later line offsets.
 
-## Ropes and editor services
+## Use your own line store
 
-`LineIndex` retains lexer checkpoints while your rope or line store owns all
-text and byte offsets. Supply only changed rows and any continuation rows
-it requests. A same-line edit that preserves lexer state reads just that row.
-Changing the line count moves the affected suffix of the checkpoint vector.
+`LineIndex` keeps the highlighting state while your application owns the
+text. Make the edit first, then supply the old row range, the number of new
+rows and a function that reads from the updated text.
 
 ```rust
-use lipan_syntax::{Kind, Language, LineIndex, Token, highlight_with_semantics, structure};
+use lipan_syntax::{Language, LineIndex};
+
 let mut rows = ["fn f() {", "    work();", "}"];
 let mut index = LineIndex::new(Language::Rust, rows);
 rows[1] = "    run();";
 let change = index.update(1..2, 1, |i| rows[i]).unwrap();
 assert_eq!(change.new, 1..2);
+
 let mut visible = index.highlighter_at(1).unwrap();
 visible.line(rows[1], |t| assert!(t.range.end <= rows[1].len()));
-
-let text = rows.join("\n");
-structure(Language::Rust, &text, |_| {}, |fold| assert_eq!(fold.rows, 0..3));
-let roles = [Token { kind: Kind::Builtin, range: 13..16 }];
-highlight_with_semantics(Language::Rust, &text, &roles, |t| {
-    if t.kind == Kind::Builtin { assert_eq!(&text[t.range], "run"); }
-}).unwrap();
 ```
 
-`structure` uses lexical punctuation to report bracket pairs and multiline
-folds, including Markdown code fences. For semantic overlays, convert
-language server positions to byte offsets for the current text version
-and supply sorted, disjoint, single-line tokens. Reject stale responses
-before applying any overlay. Semantic spans override lexical roles.
+A same-line edit that preserves the incoming state of the next row reads
+only the edited row. Changing the row count shifts later checkpoints.
+Pass complete lines without the newline to `Highlighter::line`. You can
+also resume with `Document::highlighter_at`.
 
-## Preview a stream
+## Add folds and semantic colors
+
+`structure` uses punctuation and Markdown fences to find bracket pairs
+and multiline folds. If a language server knows that `run` is a built-in
+function, its token can override the lexical color.
 
 ```rust
-use lipan_syntax::{Kind, Language, Stream};
+use lipan_syntax::{Kind, Language, Token, highlight_with_semantics, structure};
 
-let mut stream = Stream::new(Language::Markdown);
-let mut committed = Vec::new();
-stream.push("```rust\nle", |t| committed.push(t));
-assert_eq!(stream.pending(), "le");
-stream.preview(|t| assert_eq!(t.range, 8..10));
-stream.push("t π = 3;\n```", |t| committed.push(t));
-stream.finish(|t| committed.push(t));
-assert!(committed.iter().any(|t| t.kind == Kind::Keyword && t.range == (8..11)));
+let text = "fn f() {\n    run();\n}";
+structure(Language::Rust, text, |_| {}, |fold| assert_eq!(fold.rows, 0..3));
+let roles = [Token { kind: Kind::Builtin, range: 13..16 }];
+let mut builtins = Vec::new();
+highlight_with_semantics(Language::Rust, text, &roles, |token| {
+    if token.kind == Kind::Builtin {
+        builtins.push(&text[token.range]);
+    }
+}).unwrap();
+assert_eq!(builtins, ["run"]);
 ```
 
-Feed decoded UTF-8 chunks. `push` commits complete lines once. Replace any
-preview when new text arrives and call `finish` at EOF. Offsets count
-bytes from the beginning of the stream. Memory depends on the longest
-incomplete line. Previewing a growing line rescans it, so preview once per
-paint for very long lines.
+Check the document version before using a language server response. Convert
+its positions to UTF-8 bytes and supply sorted, disjoint, single-line tokens.
 
 ## Language extensions
 
@@ -136,8 +206,7 @@ assert_eq!(roles, [Kind::Keyword, Kind::Type, Kind::Comment]);
 `Language::ALL` enumerates 100 language and file-format profiles plus plain
 text. Use `from_name` for names and fence aliases, `from_path` for filenames
 and `detect` for interpreter lines, paths and distinctive headers. Unknown
-input falls back to plain text. The [registry](https://github.com/tui-lipan/lipan-syntax/blob/main/src/language.rs)
-lists extensions and aliases.
+input falls back to plain text. The registry lists extensions and aliases.
 
 A small signature grammar tracks function declarations across lines, including
 generic type arguments and nested parameter lists. Profiles share lexical
@@ -157,10 +226,13 @@ JSX markup and language-specific extensions can differ from a grammar.
 For symbol resolution, diagnostics or structural edits, use a parser or
 language server alongside the highlighter.
 
-See [benchmarks](https://github.com/tui-lipan/lipan-syntax/blob/main/BENCHMARKS.md)
-for full-buffer, edit, viewport and allocation measurements, and for role
-agreement on a pinned Rust, Python and JavaScript corpus.
+## Documentation
+
+- [Language registry](https://github.com/tui-lipan/lipan-syntax/blob/main/src/language.rs) lists file extensions, aliases and fence names.
+- [Benchmark guide](https://github.com/tui-lipan/lipan-syntax/blob/main/BENCHMARKS.md) covers speed, allocations and agreement with Tree-sitter queries.
+- [Contributing](https://github.com/tui-lipan/lipan-syntax/blob/main/CONTRIBUTING.md) explains how to add a language and test it.
 
 ## License
 
-Available under MIT or Apache-2.0 at your option.
+Use lipan-syntax under either the [MIT license](https://github.com/tui-lipan/lipan-syntax/blob/main/LICENSE-MIT)
+or the [Apache License 2.0](https://github.com/tui-lipan/lipan-syntax/blob/main/LICENSE-APACHE).
