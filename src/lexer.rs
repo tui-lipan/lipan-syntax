@@ -89,13 +89,57 @@ pub fn highlight(language: Language, source: &str, mut emit: impl FnMut(Token)) 
 
 pub(super) type Sink<'a> = dyn FnMut(Kind, usize, usize) + 'a;
 
-fn word_end(b: &[u8], mut i: usize, dash: bool) -> usize {
-    while i < b.len()
-        && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] >= 128 || (dash && b[i] == b'-'))
-    {
-        i += 1;
+fn word_end(line: &str, mut i: usize, dash: bool) -> usize {
+    let b = line.as_bytes();
+    while let Some(&v) = b.get(i) {
+        if v.is_ascii_alphanumeric() || v == b'_' || (dash && v == b'-') {
+            i += 1;
+        } else if v >= 128 {
+            let ch = line[i..].chars().next().unwrap();
+            if ch.is_whitespace() {
+                break;
+            }
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
     }
     i
+}
+
+fn escape_end(line: &str, slash: usize) -> usize {
+    let b = line.as_bytes();
+    let Some(c) = line[slash + 1..].chars().next() else {
+        return slash + 1;
+    };
+    let end = slash + 1 + c.len_utf8();
+    let digits = match c {
+        'x' => 2,
+        'u' if b.get(end) == Some(&b'{') => {
+            let mut j = end + 1;
+            while b
+                .get(j)
+                .is_some_and(|x| x.is_ascii_hexdigit() || *x == b'_')
+            {
+                j += 1;
+            }
+            return if j > end + 1 && b.get(j) == Some(&b'}') {
+                j + 1
+            } else {
+                end
+            };
+        }
+        'u' => 4,
+        'U' => 8,
+        _ => return end,
+    };
+    if b.get(end..end + digits)
+        .is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit))
+    {
+        end + digits
+    } else {
+        end
+    }
 }
 
 fn number_end(b: &[u8], start: usize) -> usize {
@@ -233,7 +277,7 @@ fn scan_mode(
             let mut continued = false;
             while i < b.len() {
                 if b[i] == byte {
-                    if verbatim && b.get(i + 1) == Some(&byte) {
+                    if verbatim && profile.flags & PYTHON == 0 && b.get(i + 1) == Some(&byte) {
                         i += 2;
                         continue;
                     }
@@ -243,14 +287,23 @@ fn scan_mode(
                         break;
                     }
                 }
+                if verbatim && profile.flags & PYTHON != 0 && b[i] == b'\\' {
+                    i += 1;
+                    if let Some(ch) = line[i..].chars().next() {
+                        i += ch.len_utf8();
+                    } else {
+                        continued = true;
+                    }
+                    continue;
+                }
                 if !verbatim && b[i] == b'\\' {
                     if i > start {
                         emit(Kind::String, start, i);
                     }
-                    let n = line[i + 1..].chars().next().map_or(0, char::len_utf8);
-                    continued = n == 0;
-                    emit(Kind::Escape, i, i + 1 + n);
-                    i += 1 + n;
+                    let end = escape_end(line, i);
+                    continued = i + 1 == b.len();
+                    emit(Kind::Escape, i, end);
+                    i = end;
                     start = i;
                     continue;
                 }
@@ -271,7 +324,7 @@ fn scan_mode(
             }
             if width == 1
                 && byte != b'`'
-                && !verbatim
+                && (!verbatim || profile.flags & PYTHON != 0)
                 && profile.flags & MULTILINE == 0
                 && !continued
             {
@@ -321,6 +374,27 @@ fn opening(line: &str, i: usize, p: &Profile) -> Option<(Mode, usize)> {
             {
                 return Some((Mode::Raw(n), k + 1));
             }
+        }
+    }
+    if flags & PYTHON != 0 && matches!(v, b'r' | b'R' | b'b' | b'B' | b'f' | b'F' | b'u' | b'U') {
+        let mut j = i + 1;
+        let mut raw = v.eq_ignore_ascii_case(&b'r');
+        if (raw && matches!(b.get(j), Some(b'b' | b'B' | b'f' | b'F')))
+            || (!raw && matches!(b.get(j), Some(b'r' | b'R')))
+        {
+            raw = true;
+            j += 1;
+        }
+        if let Some(&byte @ (b'"' | b'\'')) = b.get(j) {
+            let width = if b[j..].starts_with(&[byte; 3]) { 3 } else { 1 };
+            return Some((
+                Mode::Quote {
+                    byte,
+                    width,
+                    verbatim: raw,
+                },
+                j + width as usize,
+            ));
         }
     }
     if flags & CSHARP != 0 && b[i..].starts_with(b"@\"") {
@@ -373,9 +447,18 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
     let mut expect = None;
     let mut expression = true;
     let mut member = false;
+    let mut regex_possible = true;
+    let directive_at = if f & HASH_DIRECTIVE != 0 {
+        line.len() - line.trim_start().len()
+    } else {
+        usize::MAX
+    };
+    let mut params = 0usize;
+    let mut pending_args = false;
+    let mut param_name = false;
     if state.mode != Mode::Normal {
         i = scan_mode(line, 0, state, &p, emit, 0);
-        expression = false;
+        expression = state.interpolation == 1 && line[..i].ends_with("${");
     }
     while i < b.len() {
         let c = b[i];
@@ -386,8 +469,19 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
         let start = i;
         if let Some((mode, j)) = opening(line, i, &p) {
             state.mode = mode;
-            i = scan_mode(line, j, state, &p, emit, i);
-            expression = false;
+            if f & DATA != 0
+                && let Mode::Quote { byte, width: 1, .. } = mode
+                && let Some(n) = b[j..].iter().position(|&x| x == byte || x == b'\\')
+                && b[j + n] == byte
+                && line[j + n + 1..].trim_start().starts_with([':', '='])
+            {
+                i = j + n + 1;
+                emit(Kind::Property, start, i);
+                state.mode = Mode::Normal;
+            } else {
+                i = scan_mode(line, j, state, &p, emit, i);
+            }
+            expression = state.interpolation == 1 && line[..i].ends_with("${");
             member = false;
             continue;
         }
@@ -401,25 +495,26 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
             emit(Kind::Comment, i, b.len());
             break;
         }
-        if c == b'#' && f & HASH_DIRECTIVE != 0 && line[..i].trim().is_empty() {
-            i = word_end(b, i + 1, false);
+        if c == b'#' && i == directive_at {
+            i = word_end(line, i + 1, false);
             emit(Kind::Directive, start, i);
             continue;
         }
-        if c == b'/'
-            && expression
-            && f & REGEX != 0
-            && let Some(end) = regex_end(b, i)
-        {
-            emit(Kind::Regex, i, end);
-            i = end;
-            expression = false;
-            continue;
+        if c == b'/' && expression && f & REGEX != 0 && regex_possible {
+            if let Some(end) = regex_end(b, i) {
+                emit(Kind::Regex, i, end);
+                i = end;
+                expression = false;
+                continue;
+            }
+            // An unterminated character class may contain arbitrarily many
+            // slashes. Recover at the next line instead of rescanning the tail.
+            regex_possible = false;
         }
         if c == b'$' && f & DOLLAR != 0 {
-            i = word_end(b, i + 1, false);
+            i = word_end(line, i + 1, false);
             if b.get(i) == Some(&b'{') {
-                i = word_end(b, i + 1, false);
+                i = word_end(line, i + 1, false);
                 if b.get(i) == Some(&b'}') {
                     i += 1
                 }
@@ -428,17 +523,17 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
             continue;
         }
         if c == b'@' && f & (PYTHON | CSHARP | REGEX) != 0 {
-            i = word_end(b, i + 1, false);
+            i = word_end(line, i + 1, false);
             emit(Kind::Attribute, start, i);
             continue;
         }
         if c == b'\'' && f & RUST != 0 {
-            i = word_end(b, i + 1, false);
+            i = word_end(line, i + 1, false);
             emit(Kind::Type, start, i);
             continue;
         }
         if c == b'#' && f & CSS != 0 {
-            i = word_end(b, i + 1, true);
+            i = word_end(line, i + 1, true);
             emit(Kind::Constant, start, i);
             continue;
         }
@@ -450,13 +545,19 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
             continue;
         }
         if c.is_ascii_alphabetic() || c == b'_' || c >= 128 || (c == b'-' && f & CSS != 0) {
-            i = word_end(b, i, f & (DATA | CSS | SHELL) != 0);
+            i = word_end(line, i, f & (DATA | CSS | SHELL) != 0);
+            if i == start {
+                // word_end stopped at a non-ASCII space.
+                i += line[i..].chars().next().unwrap().len_utf8();
+                continue;
+            }
             let word = &line[start..i];
             let mut j = i;
             while b.get(j).is_some_and(u8::is_ascii_whitespace) {
                 j += 1
             }
             let next = b.get(j).copied();
+            let declaration = expect == Some(Kind::Function);
             let kind = if f & (DATA | CSS) != 0 && matches!(next, Some(b':' | b'=')) {
                 Kind::Property
             } else if f & RUST != 0 && next == Some(b'!') && b.get(j + 1) != Some(&b'=') {
@@ -471,6 +572,8 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
                 }
             } else if let Some(k) = lang.classify(word) {
                 k
+            } else if param_name && params == 1 {
+                Kind::Parameter
             } else if next == Some(b'(') {
                 Kind::Function
             } else if next == Some(b':') && b.get(j + 1) == Some(&b':') {
@@ -484,6 +587,8 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
             } else {
                 Kind::Variable
             };
+            param_name = false;
+            pending_args = declaration && next == Some(b'(');
             if kind == Kind::Keyword {
                 expect = match word {
                     "fn" | "def" | "function" | "func" | "fun" | "sub" => Some(Kind::Function),
@@ -517,11 +622,24 @@ pub(super) fn code(lang: Language, line: &str, state: &mut State, emit: &mut Sin
                         verbatim: false,
                     };
                     i = scan_mode(line, i + 1, state, &p, emit, i + 1);
-                    expression = false;
+                    expression = state.interpolation != 0;
                     continue;
                 }
             }
         }
+        if c == b'(' && (pending_args || expect == Some(Kind::Function)) {
+            params = 1;
+            param_name = true;
+        } else if params != 0 {
+            match c {
+                b'(' | b'[' | b'{' => params += 1,
+                b')' | b']' | b'}' => params -= 1,
+                b',' if params == 1 => param_name = true,
+                _ => {}
+            }
+        }
+        expect = None;
+        pending_args = false;
         member = c == b'.';
         expression = !matches!(c, b')' | b']' | b'}' | b'.');
         let punctuation = matches!(

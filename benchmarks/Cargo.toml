@@ -1,0 +1,12 @@
+[package]
+name = "highlight-comparison"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[dependencies]
+lipan-syntax = { path = ".." }
+syntect = {version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "plist-load", "regex-onig"]}
+tree-sitter-highlight = "0.27.3"
+tree-sitter-rust = "0.24.2"
+stats_alloc = {version = "0.1.10",optional=true}

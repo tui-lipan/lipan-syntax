@@ -8,3 +8,4 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/tui-lipan/lipan-syntax"
 keywords = ["highlighting", "syntax", "lexer", "editor", "markdown"]
 categories = ["text-processing", "parsing"]
+include = ["src/**", "tests/**", "README.md", "LICENSE-*", "Cargo.toml", "Cargo.lock"]

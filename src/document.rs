@@ -30,7 +30,8 @@ impl Document {
     /// Share the editor's existing snapshot by passing an `Arc<str>`.
     pub fn new(language: Language, source: impl Into<Arc<str>>) -> Self {
         let source = source.into();
-        let mut rows = Vec::new();
+        let count = 1 + source.as_bytes().iter().filter(|&&b| b == b'\n').count();
+        let mut rows = Vec::with_capacity(count);
         let mut cursor = Highlighter::new(language);
         let mut start = 0;
         for line in source.split('\n') {
@@ -75,6 +76,12 @@ impl Document {
 
     pub fn line(&self, row: usize) -> Option<&str> {
         self.line_range(row).map(|range| &self.source[range])
+    }
+
+    /// Resume at the start of an existing row, for callers rendering one
+    /// logical line at a time with line-relative token positions.
+    pub fn highlighter_at(&self, row: usize) -> Option<Highlighter> {
+        (row < self.rows.len()).then(|| self.cursor(row))
     }
 
     fn cursor(&self, row: usize) -> Highlighter {
@@ -127,7 +134,10 @@ impl Document {
         let start = self.rows[first].start;
         let mut prior = self.rows.partition_point(|r| r.start < old.len() - suffix);
         let mut cursor = self.cursor(first);
-        let mut replacement = Vec::new();
+        // Keep the first checkpoint inline. Single-row changes, including
+        // ordinary typing, need no temporary allocation.
+        let mut head = None;
+        let mut rest = Vec::new();
         let mut pos = start;
         for line in next[start..].split('\n') {
             if pos >= new.len() - suffix && prior < self.rows.len() {
@@ -143,21 +153,27 @@ impl Document {
                 }
             }
             cursor.feed(line, |_, _, _| {});
-            replacement.push(Row {
+            let row = Row {
                 start: pos,
                 after: cursor.state,
-            });
+            };
+            if head.is_none() {
+                head = Some(row);
+            } else {
+                rest.push(row);
+            }
             pos += line.len() + 1;
         }
         if pos > new.len() {
             prior = self.rows.len();
         }
-        let end = first + replacement.len();
+        let end = first + usize::from(head.is_some()) + rest.len();
         let change = Change {
             old: first..prior,
             new: first..end,
         };
-        self.rows.splice(change.old.clone(), replacement);
+        self.rows
+            .splice(change.old.clone(), head.into_iter().chain(rest));
         if old.len() != new.len() {
             for row in &mut self.rows[end..] {
                 row.start = new.len() - (old.len() - row.start);

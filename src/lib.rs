@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
-//! Fast lexical highlighting. Byte ranges always refer to the unmodified UTF-8 input.
-//! Unstyled text, including line endings, is represented by gaps between tokens.
+#![doc = include_str!("../README.md")]
 
 mod language;
 pub use language::Language;
