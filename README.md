@@ -146,7 +146,7 @@ templates and regexes, Markdown fences, HTML script and style blocks, and
 unified diffs. JSX and TSX support nested tags and expressions. Vue and
 Svelte recognize template expressions, common script and style language
 attributes, and embedded JavaScript SQL queries tagged with `sql`. The
-same scanners run inside Markdown fences. Twelve nested web contexts fit
+same scanners run inside Markdown fences. Sixteen nested web contexts fit
 inline in a checkpoint. Deeper expressions may lose their surrounding
 context until a later delimiter or fence.
 

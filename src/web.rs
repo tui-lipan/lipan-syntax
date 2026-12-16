@@ -5,6 +5,7 @@ use crate::{
     lexer::{Mode, Sink, State, code},
 };
 
+#[repr(u8)]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Region {
     #[default]
@@ -24,35 +25,54 @@ pub(super) enum Region {
     Brace,
 }
 
-/// Store the return contexts inline. At saturation the innermost additional
-/// construct is treated as ordinary code until the next closing delimiter.
+/// Four bits per context keep sixteen levels inline in each checkpoint.
+/// Root is zero. At saturation the additional construct falls back to code.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Stack {
-    entries: [Region; 12],
-    len: u8,
-}
+pub(super) struct Stack(u64);
 
 impl Stack {
     pub fn top(&self) -> Region {
-        self.entries[self.len.saturating_sub(1) as usize]
+        use Region::*;
+        const VALUES: &[Region] = &[
+            Root,
+            Template,
+            Sql,
+            SqlValue,
+            SqlSingleValue,
+            SqlDoubleValue,
+            SqlCommentValue,
+            JsxOpen,
+            JsxClose,
+            JsxText,
+            JsxValue,
+            Svelte,
+            Vue,
+            Brace,
+        ];
+        const _: () = {
+            let mut i = 0;
+            while i < VALUES.len() {
+                assert!(VALUES[i] as usize == i && i < 16);
+                i += 1;
+            }
+        };
+        VALUES[(self.0 & 15) as usize]
     }
     pub fn active(&self) -> bool {
-        self.len != 0
+        self.0 != 0
     }
     pub fn push(&mut self, region: Region) -> bool {
-        if let Some(slot) = self.entries.get_mut(self.len as usize) {
-            *slot = region;
-            self.len += 1;
-            return true;
+        if self.0 >> 60 != 0 {
+            return false;
         }
-        false
+        self.0 = (self.0 << 4) | region as u64;
+        true
     }
     fn replace(&mut self, region: Region) {
-        self.entries[self.len as usize - 1] = region;
+        self.0 = (self.0 & !15) | region as u64;
     }
     fn pop(&mut self) {
-        self.len -= 1;
-        self.entries[self.len as usize] = Region::Root;
+        self.0 >>= 4;
     }
 }
 

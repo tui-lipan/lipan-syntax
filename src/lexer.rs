@@ -235,14 +235,22 @@ fn scan_mode(
             kind = Kind::Comment;
             let (open, close) = profile.block.expect("block state has a delimiter");
             let nested = profile.flags & NESTED != 0;
-            while i < b.len() {
+            if !nested {
+                if let Some(at) = line[i..].find(close) {
+                    i += at + close.len();
+                    depth = 0;
+                } else {
+                    i = b.len();
+                }
+            }
+            while depth != 0 && i < b.len() {
                 if b[i..].starts_with(close.as_bytes()) {
                     i += close.len();
                     depth -= 1;
                     if depth == 0 {
                         break;
                     }
-                } else if nested && b[i..].starts_with(open.as_bytes()) {
+                } else if b[i..].starts_with(open.as_bytes()) {
                     depth = depth.saturating_add(1);
                     i += open.len();
                 } else {
@@ -273,17 +281,19 @@ fn scan_mode(
             }
         }
         Mode::Raw(hashes) => {
-            while i < b.len() {
-                let v = b[i];
-                i += 1;
-                if v == b'"' {
-                    let end = i + hashes as usize;
-                    if end <= b.len() && b[i..end].iter().all(|&x| x == b'#') {
-                        i = end;
-                        state.mode = Mode::Normal;
-                        break;
-                    }
+            // The standard library can use a vectorized single-byte search
+            // for large raw literals. Only candidate quotes need inspection.
+            while let Some(next) = line[i..].find('"') {
+                i += next + 1;
+                let end = i + hashes as usize;
+                if end <= b.len() && b[i..end].iter().all(|&x| x == b'#') {
+                    i = end;
+                    state.mode = Mode::Normal;
+                    break;
                 }
+            }
+            if state.mode != Mode::Normal {
+                i = b.len();
             }
         }
         Mode::Quote {
@@ -485,9 +495,10 @@ fn scan(
     };
     let mut sql_tag = false;
     while i < b.len() {
-        if state.mode != Mode::Normal && state.web.top() != Region::Sql {
+        if state.mode != Mode::Normal && (f & REGEX == 0 || state.web.top() != Region::Sql) {
             i = scan_mode(line, i, state, &p, emit, i);
-            expression = state.web.top() == Region::Template && line[..i].ends_with("${");
+            expression =
+                f & REGEX != 0 && state.web.top() == Region::Template && line[..i].ends_with("${");
             continue;
         }
         let c = b[i];
@@ -529,7 +540,8 @@ fn scan(
             } else {
                 i = scan_mode(line, j, state, &p, emit, i);
             }
-            expression = state.web.top() == Region::Template && line[..i].ends_with("${");
+            expression =
+                f & REGEX != 0 && state.web.top() == Region::Template && line[..i].ends_with("${");
             member = false;
             continue;
         }
