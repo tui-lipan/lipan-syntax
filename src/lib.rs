@@ -9,9 +9,33 @@ pub use language::Language;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub enum Kind {
-    Keyword, Type, Builtin, Constant, Boolean, Function, Namespace, Operator,
-    Number, String, Escape, Regex, Comment, Variable, Parameter, Property, Punctuation,
-    Tag, Attribute, Macro, Directive, Heading, Link, Emphasis, Code, Inserted, Deleted,
+    Keyword,
+    Type,
+    Builtin,
+    Constant,
+    Boolean,
+    Function,
+    Namespace,
+    Operator,
+    Number,
+    String,
+    Escape,
+    Regex,
+    Comment,
+    Variable,
+    Parameter,
+    Property,
+    Punctuation,
+    Tag,
+    Attribute,
+    Macro,
+    Directive,
+    Heading,
+    Link,
+    Emphasis,
+    Code,
+    Inserted,
+    Deleted,
 }
 
 /// A nonempty span. Offsets count bytes, with an exclusive end.
@@ -20,3 +44,11 @@ pub struct Token {
     pub kind: Kind,
     pub range: std::ops::Range<usize>,
 }
+
+mod lexer;
+mod markup;
+pub use lexer::{Highlighter, highlight};
+mod document;
+pub use document::{Change, Document};
+mod stream;
+pub use stream::Stream;
